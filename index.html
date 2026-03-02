@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cc-todo — Task Management Stats</title>
+  <style>
+    :root { --bg:#0d1117;--surface:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--cyan:#58d8f0;--yellow:#f7c948;--green:#56d364;--blue:#58a6ff;--dim:#8b949e; }
+    *{box-sizing:border-box;margin:0;padding:0;}
+    body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh;}
+    .container{max-width:820px;margin:0 auto;padding:40px 20px;}
+    h1{font-size:2rem;font-weight:800;color:var(--cyan);margin-bottom:8px;}
+    .subtitle{color:var(--muted);margin-bottom:32px;}
+    .hero{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;margin-bottom:24px;}
+    .hero-main{font-size:1.5rem;font-weight:700;color:var(--green);margin-bottom:4px;}
+    .hero-sub{color:var(--muted);font-size:0.9rem;margin-bottom:20px;}
+    .stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
+    .stat{background:var(--bg);border-radius:10px;padding:16px;text-align:center;}
+    .stat-val{font-size:1.3rem;font-weight:700;color:var(--cyan);}
+    .stat-label{font-size:0.75rem;color:var(--muted);margin-top:2px;}
+    .section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:24px;margin-bottom:20px;}
+    .section-title{font-size:1rem;font-weight:700;margin-bottom:16px;}
+    .bar-row{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:0.85rem;}
+    .bar-label{width:160px;color:var(--muted);flex-shrink:0;}
+    .bar-track{flex:1;background:var(--bg);border-radius:4px;height:14px;overflow:hidden;}
+    .bar-fill{height:100%;border-radius:4px;transition:width 0.6s ease;}
+    .bar-count{width:80px;text-align:right;color:var(--muted);font-size:0.8rem;flex-shrink:0;}
+    .two-col{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+    .drop-zone{border:2px dashed var(--border);border-radius:14px;padding:48px;text-align:center;cursor:pointer;transition:border-color 0.2s;margin-bottom:24px;}
+    .drop-zone:hover,.drop-zone.drag-over{border-color:var(--cyan);}
+    .drop-zone h2{color:var(--cyan);margin-bottom:8px;}
+    .drop-zone p{color:var(--muted);font-size:0.9rem;}
+    .cmd-box{background:#0d1117;border:1px solid var(--border);border-radius:8px;padding:12px 16px;font-family:monospace;font-size:0.9rem;color:var(--cyan);margin-top:16px;}
+    .insight{background:rgba(247,201,72,0.05);border:1px solid rgba(247,201,72,0.2);border-radius:10px;padding:16px;color:var(--dim);font-size:0.9rem;line-height:1.7;}
+    .hidden{display:none;}
+    @media(max-width:600px){.stats-grid,.two-col{grid-template-columns:1fr 1fr;}.bar-label{width:100px;}}
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>cc-todo</h1>
+  <p class="subtitle">How does Claude Code manage tasks? Drop your <code>~/.claude/projects/</code> folder to find out.</p>
+
+  <div class="drop-zone" id="dropZone">
+    <h2>Drop your ~/.claude/projects/ folder here</h2>
+    <p>Scans session transcripts for TodoWrite calls — runs entirely in your browser</p>
+    <div class="cmd-box">npx cc-todo</div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="hero">
+      <div class="hero-main" id="heroMain"></div>
+      <div class="hero-sub" id="heroSub"></div>
+      <div class="stats-grid" id="statsGrid"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="section">
+        <div class="section-title">Task status breakdown</div>
+        <div id="statusChart"></div>
+      </div>
+      <div class="section">
+        <div class="section-title">TodoWrite calls per session</div>
+        <div id="sessionChart"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Insights</div>
+      <div class="insight" id="insightBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const dropZone = document.getElementById('dropZone');
+const resultsEl = document.getElementById('results');
+
+dropZone.addEventListener('dragover', e=>{e.preventDefault();dropZone.classList.add('drag-over');});
+dropZone.addEventListener('dragleave', ()=>dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', async e=>{
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  const items=[...e.dataTransfer.items].filter(i=>i.kind==='file');
+  const files=[];
+  for(const item of items){const entry=item.webkitGetAsEntry?.();if(entry)await collectJsonl(entry,files);}
+  if(!files.length){alert('No .jsonl files found.');return;}
+  dropZone.innerHTML=`<p style="color:var(--muted)">Scanning ${files.length} session files…</p>`;
+  setTimeout(()=>processFiles(files),50);
+});
+dropZone.addEventListener('click',()=>{
+  const input=document.createElement('input');input.type='file';input.multiple=true;input.accept='.jsonl';
+  input.onchange=()=>{const files=[...input.files];dropZone.innerHTML=`<p style="color:var(--muted)">Scanning ${files.length} files…</p>`;setTimeout(()=>processFiles(files),50);};
+  input.click();
+});
+async function collectJsonl(entry,files){
+  if(entry.isFile&&entry.name.endsWith('.jsonl')){files.push(await new Promise(r=>entry.file(f=>r(f))));}
+  else if(entry.isDirectory){const reader=entry.createReader();const entries=await new Promise(r=>reader.readEntries(r));for(const e of entries)await collectJsonl(e,files);}
+}
+async function processFiles(fileList){
+  let writes=0,totalTasks=0,completed=0,inProgress=0,pending=0,maxWrite=0,maxSession=0,sessionsWithTodo=0;
+  const sessionBuckets={1:0,'2-5':0,'6-20':0,'21+':0};
+  for(const f of fileList){
+    if(f.size<100)continue;
+    const text=await f.text();
+    let sessionWrites=0,sessionTasks=0;
+    for(const line of text.split('\n')){
+      if(!line||!line.includes('"TodoWrite"'))continue;
+      let d;try{d=JSON.parse(line);}catch{continue;}
+      const content=d?.message?.content;
+      if(!Array.isArray(content))continue;
+      for(const block of content){
+        if(block?.type!=='tool_use'||block?.name!=='TodoWrite')continue;
+        const todos=block?.input?.todos;
+        if(!Array.isArray(todos))continue;
+        writes++;sessionWrites++;
+        const n=todos.length;totalTasks+=n;sessionTasks+=n;
+        if(n>maxWrite)maxWrite=n;
+        for(const t of todos){
+          const s=t?.status??'pending';
+          if(s==='completed')completed++;
+          else if(s==='in_progress')inProgress++;
+          else pending++;
+        }
+      }
+    }
+    if(sessionWrites>0){
+      sessionsWithTodo++;
+      if(sessionTasks>maxSession)maxSession=sessionTasks;
+      if(sessionWrites===1)sessionBuckets[1]++;
+      else if(sessionWrites<=5)sessionBuckets['2-5']++;
+      else if(sessionWrites<=20)sessionBuckets['6-20']++;
+      else sessionBuckets['21+']++;
+    }
+  }
+  const rate=totalTasks>0?completed/totalTasks*100:0;
+  render({writes,totalTasks,completed,inProgress,pending,maxWrite,maxSession,sessionsWithTodo,rate,sessionBuckets});
+}
+function fmt(n){return n.toLocaleString();}
+function barRow(label,count,max,color,extra=''){
+  const pct=max>0?count/max*100:0;
+  return`<div class="bar-row"><div class="bar-label">${label}</div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div><div class="bar-count">${extra||fmt(count)}</div></div>`;
+}
+function render({writes,totalTasks,completed,inProgress,pending,maxWrite,maxSession,sessionsWithTodo,rate,sessionBuckets}){
+  dropZone.classList.add('hidden');resultsEl.classList.remove('hidden');
+  document.getElementById('heroMain').textContent=`${rate.toFixed(1)}% completion rate`;
+  document.getElementById('heroSub').textContent=`${fmt(totalTasks)} tasks across ${fmt(writes)} todo lists — avg ${(totalTasks/writes||0).toFixed(1)} tasks each`;
+  document.getElementById('statsGrid').innerHTML=`
+    <div class="stat"><div class="stat-val">${fmt(writes)}</div><div class="stat-label">TodoWrite calls</div></div>
+    <div class="stat"><div class="stat-val">${fmt(totalTasks)}</div><div class="stat-label">Total tasks</div></div>
+    <div class="stat"><div class="stat-val">${fmt(maxSession)}</div><div class="stat-label">Max session tasks</div></div>
+  `;
+  const maxStatus=Math.max(completed,inProgress,pending);
+  document.getElementById('statusChart').innerHTML=[
+    barRow('Completed ✓',completed,maxStatus,'var(--green)',`${(completed/totalTasks*100).toFixed(1)}%`),
+    barRow('In progress ◎',inProgress,maxStatus,'var(--yellow)',`${(inProgress/totalTasks*100).toFixed(1)}%`),
+    barRow('Pending ○',pending,maxStatus,'#8b949e',`${(pending/totalTasks*100).toFixed(1)}%`),
+  ].join('');
+  const maxBucket=Math.max(sessionBuckets[1],sessionBuckets['2-5'],sessionBuckets['6-20'],sessionBuckets['21+']);
+  document.getElementById('sessionChart').innerHTML=[
+    barRow('1 write',sessionBuckets[1],maxBucket,'#8b949e',`${(sessionBuckets[1]/sessionsWithTodo*100).toFixed(1)}%`),
+    barRow('2–5 writes',sessionBuckets['2-5'],maxBucket,'var(--blue)',`${(sessionBuckets['2-5']/sessionsWithTodo*100).toFixed(1)}%`),
+    barRow('6–20 writes',sessionBuckets['6-20'],maxBucket,'var(--cyan)',`${(sessionBuckets['6-20']/sessionsWithTodo*100).toFixed(1)}%`),
+    barRow('21+ writes',sessionBuckets['21+'],maxBucket,'var(--yellow)',`${(sessionBuckets['21+']||0)/sessionsWithTodo*100).toFixed(1)}%`),
+  ].join('');
+  const unfinished=inProgress+pending;
+  document.getElementById('insightBox').innerHTML=`
+    ${rate.toFixed(1)}% of ${fmt(totalTasks)} tasks were marked done.<br>
+    ${(unfinished/totalTasks*100).toFixed(1)}% (${fmt(unfinished)} tasks) remain open or in-flight.<br>
+    ${maxSession>100?`Longest session tracked <strong>${fmt(maxSession)}</strong> task snapshots — heavy planner.<br>`:''}
+    Max ${maxWrite} tasks in a single TodoWrite call.
+  `;
+}
+</script>
+</body>
+</html>

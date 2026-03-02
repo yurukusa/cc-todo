@@ -1,0 +1,27 @@
+{
+  "name": "cc-todo",
+  "version": "1.0.0",
+  "description": "How does Claude Code manage tasks? TodoWrite analysis — completion rate, task counts, session patterns.",
+  "type": "module",
+  "bin": {
+    "cc-todo": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "node cli.mjs"
+  },
+  "keywords": [
+    "claude-code",
+    "claude",
+    "ai",
+    "developer-tools",
+    "analytics",
+    "tasks",
+    "todo",
+    "statistics"
+  ],
+  "author": "yurukusa",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
